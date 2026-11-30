@@ -1,11 +1,13 @@
 import logging
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from repository import PredictionRepository
+from database import get_connection
+from repository import ItemRepository, PredictionRepository
 from service import ModerationService
 
 
@@ -24,6 +26,12 @@ class AdRequest(BaseModel):
 app = FastAPI(title="Модерация объявлений")
 service = ModerationService(PredictionRepository())
 logger = logging.getLogger(__name__)
+
+
+def validate_item_id(value: str) -> str:
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("item_id must contain only decimal digits")
+    return value
 
 
 @app.exception_handler(RequestValidationError)
@@ -56,5 +64,26 @@ def predict(ad: AdRequest) -> bool:
     return service.predict(ad.item_id, ad.is_verified_seller, ad.images_qty)
 
 
+@app.post(
+    "/simple_predict",
+    response_model=bool,
+    summary="Есть ли нарушение в объявлении по его идентификатору",
+    responses={
+        400: {"description": "Некорректный идентификатор"},
+        404: {"description": "Объявление не найдено"},
+        500: {"description": "Внутренняя ошибка"},
+    },
+)
+async def simple_predict(
+    item_id: Annotated[int, Query(gt=0, le=2**63 - 1), BeforeValidator(validate_item_id)],
+) -> bool:
+    async with get_connection() as connection:
+        data = await ItemRepository(connection).get_prediction_data(item_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return service.predict(item_id, data["is_verified"], data["images_qty"])
+
+
 # Валидация в этом API возвращает 400, поэтому убираем стандартный 422 из документации.
-app.openapi()["paths"]["/predict"]["post"]["responses"].pop("422", None)
+for path in ("/predict", "/simple_predict"):
+    app.openapi()["paths"][path]["post"]["responses"].pop("422", None)
