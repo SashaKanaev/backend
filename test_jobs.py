@@ -20,7 +20,7 @@ async def api():
 
 
 @pytest.fixture
-async def db(monkeypatch):
+async def db(monkeypatch,fresh_cache):
     async with get_connection() as conn:
         tx = conn.transaction()
         await tx.start()

@@ -6,7 +6,9 @@ from database import get_connection
 
 async def enqueue(item_id):
     async with get_connection() as db, db.transaction():
-        if not await db.fetchval("SELECT id FROM items WHERE id=$1 FOR SHARE", item_id):
+        if not await db.fetchval(
+            "SELECT id FROM items WHERE id=$1 AND NOT is_closed FOR SHARE", item_id
+        ):
             return None
         row = await db.fetchrow(
             "INSERT INTO moderation_results(item_id) VALUES($1) RETURNING id,created_at",

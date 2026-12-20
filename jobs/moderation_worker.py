@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 from clients.kafka import TOPIC, until_stopped
 from database import get_connection
 from repositories.tasks import finish
-from service import violation
+from services.model import evaluate
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def backoff_delay(attempt: int) -> float:
 
 
 async def infer(data):
-    return violation(data["is_verified"], data["images_qty"])
+    return await evaluate(data["is_verified"], data["images_qty"])
 
 
 async def process(event):
@@ -49,7 +49,7 @@ async def process(event):
                 return "duplicate"
             data = await db.fetchrow(
                 """SELECT u.is_verified,i.images_qty FROM items i JOIN users u ON u.id=i.seller_id
-                JOIN moderation_results r ON r.item_id=i.id WHERE r.id=$1 AND i.id=$2 AND r.status='pending'""",
+                JOIN moderation_results r ON r.item_id=i.id WHERE r.id=$1 AND i.id=$2 AND NOT i.is_closed AND r.status='pending'""",
                 event.task_id,
                 event.item_id,
             )

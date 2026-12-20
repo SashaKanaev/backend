@@ -40,7 +40,7 @@ curl -X POST 'http://127.0.0.1:8000/simple_predict?item_id=10'
 
 `POST /simple_predict` возвращает JSON `true` или `false`, код 400 для некорректного ID и код 404, если объявления нет. Данные объявления и продавца читаются одним SQL-запросом. URL подключения можно задать через `DATABASE_URL`.
 
-Репозитории в `repository.py` создают пользователей и объявления. Правило модерации общее для обеих ручек и находится в `service.py`. Последний результат по каждому ID хранится в памяти процесса.
+Репозитории в `repository.py` создают пользователей и объявления. Правило модерации общее для обеих ручек и находится в `service.py`. Результаты /simple_predict и завершённых задач читаются через Redis. При промахе /simple_predict берёт данные из PostgreSQL и запускает модель, а /moderation_result читает готовый результат из БД. Pending не кэшируется.
 
 После запуска PostgreSQL и миграции выполните `python -m pytest -q test_main.py test_simple_predict.py`. Интеграционные тесты создают данные через фикстуры и откатывают транзакцию после каждого прогона.
 
@@ -68,3 +68,11 @@ curl http://localhost:8000/moderation_result/1
 На Linux для cron замените /opt/backend в jobs/crontab.example на путь к проекту и добавьте строки через crontab -e. Разовый запуск — `python -m jobs.moderation_monitor`. Загляните в logs/moderation_monitor.log, если очередь зависла.
 
 Тесты из корня проекта — `pytest -m "not integration"` и `pytest -m integration`. Для второй команды нужна отдельная тестовая БД с миграциями. Kafka в тестах заменена моками.
+
+## Redis
+
+Для тестов интеграции поднимите также Redis. По умолчанию REDIS_URL=redis://127.0.0.1:6379/0. При промахе модель думает от 0,1 до 6 секунд. Повторный запрос в течение пяти минут обычно обходится без модели. При закрытии удаляются задачи и ключи в Redis.
+
+```bash
+curl -X POST http://localhost:8000/close -H 'Content-Type: application/json' -d '{"item_id":1}'
+```

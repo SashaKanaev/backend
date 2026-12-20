@@ -28,7 +28,7 @@ def use_connection(monkeypatch, connection):
     async def open_connection():
         yield connection
 
-    monkeypatch.setattr(main, "get_connection", open_connection)
+    monkeypatch.setattr(main.predictions, "get_connection", open_connection)
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def mock_connection(monkeypatch):
 
 
 @pytest.fixture
-async def db_connection(monkeypatch):
+async def db_connection(monkeypatch,fresh_cache):
     async with get_connection() as connection:
         transaction = connection.transaction()
         await transaction.start()

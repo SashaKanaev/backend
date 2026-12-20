@@ -37,7 +37,7 @@ def test_predict(client, verified, images, expected):
     response = client.post("/predict", json={**PAYLOAD, "is_verified_seller": verified, "images_qty": images})
     assert response.status_code == 200
     assert response.json() is expected  # именно JSON boolean, без объекта-обёртки
-    assert main.service.repository.get_prediction(PAYLOAD["item_id"]) is expected
+
 
 
 @pytest.mark.parametrize("field", PAYLOAD)
@@ -81,13 +81,11 @@ def test_unknown_field(client):
     assert client.post("/predict", json={**PAYLOAD, "unexpected": 1}).status_code == 400
 
 
-@pytest.mark.parametrize("layer", ["service", "repository"])
-def test_internal_error(client, monkeypatch, layer):
+def test_internal_error(client, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("private internal details")
 
-    target, method = (main.service, "predict") if layer == "service" else (main.service.repository, "save_prediction")
-    monkeypatch.setattr(target, method, fail)
+    monkeypatch.setattr(main, "compute", fail)
     response = client.post("/predict", json=PAYLOAD)
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error"}

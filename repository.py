@@ -55,7 +55,7 @@ class ItemRepository:
             SELECT users.is_verified, items.images_qty
             FROM items
             JOIN users ON users.id = items.seller_id
-            WHERE items.id = $1
+            WHERE items.id = $1 AND NOT items.is_closed
             """,
             item_id,
         )
