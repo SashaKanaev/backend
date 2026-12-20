@@ -1,8 +1,9 @@
 import asyncio
 import random
+
 import settings as cfg
 import telemetry as m
-from service import violation
+from services.rules import violation
 
 
 class ModelError(Exception):

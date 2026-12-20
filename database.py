@@ -1,6 +1,8 @@
 import os
 from contextlib import asynccontextmanager
+
 import asyncpg
+
 from settings import DB_WAIT
 
 URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5435/hw")
@@ -13,7 +15,7 @@ async def pool_lifetime():
     pool = await asyncpg.create_pool(
         URL,
         min_size=0,
-        max_size=int(os.getenv("DB_POOL_SIZE", 10)),
+        max_size=int(os.getenv("DB_POOL_SIZE", "10")),
         timeout=DB_WAIT,
         command_timeout=5,
     )

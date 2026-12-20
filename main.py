@@ -1,46 +1,24 @@
 import logging
-from typing import Annotated
+from contextlib import asynccontextmanager
 
-from services.audit import audit
-from routes.tasks import router
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+import asyncpg
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from repositories import predictions
-from services.model import evaluate
-from repository import PredictionRepository
-from service import ModerationService
-
-
-class AdRequest(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
-
-    seller_id: int = Field(gt=0)
-    is_verified_seller: bool
-    item_id: int = Field(gt=0)
-    name: str = Field(min_length=1)
-    description: str = Field(min_length=1)
-    category: int = Field(gt=0)
-    images_qty: int = Field(ge=0)
-
-
-async def compute(item_id, verified, images):
-    return await evaluate(verified, images)
-
-
-from contextlib import asynccontextmanager
-import asyncpg
-from database import pool_lifetime
 from clients.cache import cache
-from services.model import ModelError, Busy
-from telemetry import Metrics
+from database import pool_lifetime
 from routes.health import router as health
+from routes.predict import router as prediction_routes
+from routes.tasks import router
+from services.model import Busy, ModelError
+from telemetry import Metrics
+from tracing import TraceMiddleware, setup
 
 
 @asynccontextmanager
 async def lifespan(app):
+    setup()
     async with pool_lifetime():
         yield
         await cache.client.aclose()
@@ -61,25 +39,21 @@ async def unavailable(request, exc):
 
 app = FastAPI(lifespan=lifespan, title="Модерация объявлений")
 app.add_middleware(Metrics)
+app.add_middleware(TraceMiddleware)
 app.include_router(health)
 for exc in (
     ModelError,
     TimeoutError,
     ConnectionError,
+    asyncpg.InterfaceError,
     asyncpg.PostgresConnectionError,
     asyncpg.CannotConnectNowError,
     asyncpg.TooManyConnectionsError,
 ):
     app.add_exception_handler(exc, unavailable)
 app.include_router(router)
-service = ModerationService(PredictionRepository())
+
 logger = logging.getLogger(__name__)
-
-
-def validate_item_id(value: str) -> str:
-    if not value.isascii() or not value.isdecimal():
-        raise ValueError("item_id must contain only decimal digits")
-    return value
 
 
 @app.exception_handler(RequestValidationError)
@@ -104,44 +78,10 @@ async def root():
     return {"message": "Hello World"}
 
 
-@app.post(
-    "/predict",
-    response_model=bool,
-    summary="Есть ли в объявлении нарушение",
-    responses={
-        400: {"description": "Некорректные данные"},
-        500: {"description": "Внутренняя ошибка"},
-    },
-)
-async def predict(ad: AdRequest, background: BackgroundTasks) -> bool:
-    value = await compute(ad.item_id, ad.is_verified_seller, ad.images_qty)
-    background.add_task(audit, ad.item_id, value, "/predict")
-    return value
-
-
-@app.post(
-    "/simple_predict",
-    response_model=bool,
-    summary="Есть ли нарушение в объявлении по его идентификатору",
-    responses={
-        400: {"description": "Некорректный идентификатор"},
-        404: {"description": "Объявление не найдено"},
-        500: {"description": "Внутренняя ошибка"},
-    },
-)
-async def simple_predict(
-    background: BackgroundTasks,
-    item_id: Annotated[
-        int, Query(gt=0, le=2**63 - 1), BeforeValidator(validate_item_id)
-    ],
-) -> bool:
-    value = await predictions.simple(item_id, compute)
-    if value is None:
-        raise HTTPException(404, "Item not found")
-    background.add_task(audit, item_id, value, "/simple_predict")
-    return value
-
-
-# Валидация в этом API возвращает 400, поэтому убираем стандартный 422 из документации.
-for path in ("/predict", "/simple_predict"):
-    app.openapi()["paths"][path]["post"]["responses"].pop("422", None)
+app.include_router(prediction_routes)
+for path in app.openapi()["paths"].values():
+    for method in path.values():
+        responses = method["responses"]
+        if "422" in responses:
+            responses.pop("422")
+            responses.setdefault("400", {"description": "Validation error"})

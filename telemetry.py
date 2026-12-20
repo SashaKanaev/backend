@@ -1,5 +1,8 @@
 from time import perf_counter
+
 from prometheus_client import Counter, Gauge, Histogram
+
+import settings
 
 # Миллисекунды для Redis, частые границы вокруг SLO и отдельные бакеты
 # под таймаут 3 с, верхнюю задержку 6 с и служебные расходы.
@@ -32,6 +35,8 @@ duration = Histogram(
 inflight = Gauge("http_in_flight_requests", "Active HTTP requests")
 predictions = Counter("model_predictions_total", "Outcomes", ["result"])
 model_time = Histogram("model_prediction_duration_seconds", "Inference", buckets=B)
+model_limit = Gauge("model_concurrency_limit", "Configured per-process inference slots")
+model_limit.set(settings.LIMIT)
 running = Gauge("model_in_flight", "Running predictions")
 rejected = Counter("model_rejected_total", "No free model slot")
 cache = Counter("cache_requests_total", "Redis outcomes", ["result"])

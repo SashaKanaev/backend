@@ -1,10 +1,14 @@
 import asyncio
+import json
 import logging
-from prometheus_client import start_http_server
-import telemetry as m
 import os
+
+from prometheus_client import start_http_server
+
+import telemetry as m
 from clients.kafka import until_stopped
 from database import get_connection
+from tracing import identify, record, trace
 
 
 async def publish_one(producer):
@@ -13,9 +17,26 @@ async def publish_one(producer):
           ORDER BY created_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED""")
         if not row:
             return False
-        await producer.send_and_wait(
-            row["topic"], row["payload"].encode(), key=row["key"].encode()
-        )
+        event = json.loads(row["payload"])
+        tid = identify(event.get("trace_id"))
+        token = trace.set(tid)
+        try:
+            metadata = await producer.send_and_wait(
+                row["topic"],
+                row["payload"].encode(),
+                key=row["key"].encode(),
+                headers=[("trace_id", tid.encode())],
+            )
+            record(
+                "relay",
+                "published",
+                event_id=str(row["event_id"]),
+                task_id=event["task_id"],
+                partition=getattr(metadata, "partition", None),
+                offset=getattr(metadata, "offset", None),
+            )
+        finally:
+            trace.reset(token)
         await db.execute(
             "UPDATE outbox SET published_at=now() WHERE event_id=$1", row["event_id"]
         )
@@ -37,7 +58,7 @@ async def observe():
             m.unpublished.set(row[0])
             m.oldest.set(float(row[1]))
         except Exception:
-            logging.exception("Backlog query failed")
+            logging.getLogger(__name__).exception("Backlog query failed")
         await asyncio.sleep(2)
 
 
@@ -51,5 +72,5 @@ async def run():
 
 
 if __name__ == "__main__":
-    start_http_server(int(os.getenv("RELAY_PORT", 8002)))
+    start_http_server(int(os.getenv("RELAY_PORT", "8002")))
     asyncio.run(run())

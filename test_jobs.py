@@ -1,48 +1,13 @@
-import asyncio, json
-from unittest.mock import AsyncMock
+import asyncio
+import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
-import httpx
-from main import app
-from jobs import moderation_worker as w, outbox_relay as relay
-from database import get_connection
+
+from jobs import moderation_worker as w
+from jobs import outbox_relay as relay
 from repositories import tasks
-from repository import ItemRepository, UserRepository
-from contextlib import asynccontextmanager
-
-
-@pytest.fixture
-async def api():
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        yield client
-
-
-@pytest.fixture
-async def db(monkeypatch,fresh_cache):
-    async with get_connection() as conn:
-        tx = conn.transaction()
-        await tx.start()
-
-        @asynccontextmanager
-        async def use():
-            yield conn
-
-        for mod in (w, tasks, relay):
-            monkeypatch.setattr(mod, "get_connection", use)
-        try:
-            yield conn
-        finally:
-            await tx.rollback()
-
-
-@pytest.fixture
-async def item(db):
-    user = await UserRepository(db).create(first_name="A", last_name="B")
-    return await ItemRepository(db).create(
-        seller_id=user, name="bike", description="nice", category=1, images_qty=0
-    )
 
 
 @pytest.mark.anyio
@@ -74,7 +39,12 @@ async def test_flow(db, item, api, monkeypatch):
         row["event_id"],
     )
     p = AsyncMock()
+    p.send_and_wait.return_value = SimpleNamespace(offset=3, partition=2)
     assert await relay.publish_one(p)
+    assert (
+        dict(p.send_and_wait.await_args.kwargs["headers"])["trace_id"].decode()
+        == json.loads(row["payload"])["trace_id"]
+    )
     assert not await relay.publish_one(p)
     p.send_and_wait.assert_awaited_once()
     event = w.Event.model_validate_json(p.send_and_wait.await_args.args[1])
@@ -163,3 +133,30 @@ async def test_consumer_offset(broken):
     else:
         await w.consume(stop, producer, consumer)
         consumer.commit.assert_awaited_once_with({w.TopicPartition(w.TOPIC, 1): 5})
+
+
+@pytest.mark.anyio
+async def test_db_failure_does_not_confirm_offset(monkeypatch):
+    stop = asyncio.Event()
+    producer, consumer = AsyncMock(), AsyncMock()
+    msg = SimpleNamespace(topic=w.TOPIC, partition=1, offset=5, key=b"1", value=b"bad")
+    consumer.getmany.return_value = {1: [msg]}
+    monkeypatch.setattr(
+        w, "handle_with_retry", AsyncMock(side_effect=ConnectionError())
+    )
+    with pytest.raises(ConnectionError):
+        await w.consume(stop, producer, consumer)
+    consumer.commit.assert_not_awaited()
+
+
+@pytest.mark.integration
+@pytest.mark.anyio
+async def test_relay_failure(db, item):
+    await tasks.enqueue(item)
+    p = AsyncMock()
+    p.send_and_wait.side_effect = ConnectionError()
+    with pytest.raises(ConnectionError):
+        await relay.publish_one(p)
+    assert await db.fetchval(
+        "SELECT published_at IS NULL FROM outbox WHERE key=$1", str(item)
+    )

@@ -6,8 +6,8 @@ import pytest
 
 import main
 from database import get_connection
-from repository import ItemRepository, PredictionRepository, UserRepository
-from service import ModerationService
+from repositories import predictions
+from repository import ItemRepository, UserRepository
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def anyio_backend():
 
 @pytest.fixture
 async def client(monkeypatch):
-    monkeypatch.setattr(main, "service", ModerationService(PredictionRepository()))
+
     transport = httpx.ASGITransport(app=main.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -28,7 +28,7 @@ def use_connection(monkeypatch, connection):
     async def open_connection():
         yield connection
 
-    monkeypatch.setattr(main.predictions, "get_connection", open_connection)
+    monkeypatch.setattr(predictions, "get_connection", open_connection)
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def mock_connection(monkeypatch):
 
 
 @pytest.fixture
-async def db_connection(monkeypatch,fresh_cache):
+async def db_connection(monkeypatch, fresh_cache):
     async with get_connection() as connection:
         transaction = connection.transaction()
         await transaction.start()

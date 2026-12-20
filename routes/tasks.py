@@ -1,7 +1,9 @@
 from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Path
-from pydantic import BaseModel, ConfigDict, Field, BeforeValidator
-from repositories import tasks, predictions
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from repositories import predictions, tasks
 
 router = APIRouter()
 

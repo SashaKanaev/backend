@@ -1,13 +1,16 @@
 import json
 from uuid import uuid4
+
 from clients.kafka import TOPIC
 from database import get_connection
+from tracing import identify, record, trace
 
 
 async def enqueue(item_id):
     async with get_connection() as db, db.transaction():
         if not await db.fetchval(
-            "SELECT id FROM items WHERE id=$1 AND NOT is_closed FOR SHARE", item_id
+            "SELECT id FROM advertisements WHERE id=$1 AND NOT is_closed FOR SHARE",
+            item_id,
         ):
             return None
         row = await db.fetchrow(
@@ -16,6 +19,7 @@ async def enqueue(item_id):
         )
         event_id = uuid4()
         payload = dict(
+            trace_id=trace.get() or identify(),
             event_id=str(event_id),
             task_id=row["id"],
             item_id=item_id,
@@ -28,7 +32,8 @@ async def enqueue(item_id):
             str(item_id),
             json.dumps(payload),
         )
-        return dict(task_id=row["id"], status="pending")
+    record("api", "enqueued", task_id=row["id"], event_id=str(event_id))
+    return dict(task_id=row["id"], status="pending")
 
 
 async def result(task_id):

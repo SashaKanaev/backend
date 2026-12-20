@@ -1,7 +1,9 @@
 import asyncio
 from pathlib import Path
+
 from database import get_connection
 from services.audit import append
+from tracing import identify, trace
 
 
 async def monitor():
@@ -25,6 +27,8 @@ async def monitor():
 
 def run():
     import fcntl
+
+    trace.set(identify())
 
     Path("logs").mkdir(exist_ok=True)
     with open("logs/monitor.lock", "a") as lock:

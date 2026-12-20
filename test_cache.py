@@ -1,10 +1,10 @@
 from unittest.mock import AsyncMock
 from uuid import uuid4
+
 import pytest
-import httpx
-from clients.cache import cache, TTL
+
+from clients.cache import TTL, cache
 from repositories import predictions
-from test_jobs import db, item, api
 
 pytestmark = pytest.mark.anyio
 
@@ -40,7 +40,7 @@ async def test_storage(fresh_cache):
     key = f"test:{uuid4()}"
     await cache.put(key, False)
     assert await cache.get(key) is False
-    assert 0 < await cache.client.ttl(key) <= TTL
+    assert 0 < await cache.client.ttl(cache.prefix + key) <= TTL
     await cache.delete(key)
     assert await cache.get(key) is None
 

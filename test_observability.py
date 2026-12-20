@@ -1,18 +1,19 @@
 import asyncio
-from unittest.mock import AsyncMock
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
-import pytest
 import httpx
+import pytest
 from prometheus_client import REGISTRY
 from redis.exceptions import ConnectionError
+
 import main
 import settings as cfg
-from services import model
 from clients.cache import Cache
-from routes import health
-from repositories import predictions
 from jobs import moderation_worker as worker
+from repositories import predictions
+from routes import health, predict
+from services import model
 from test_main import PAYLOAD
 
 pytestmark = pytest.mark.anyio
@@ -48,7 +49,7 @@ async def test_routes(web, monkeypatch):
 
 
 async def test_error(web, monkeypatch):
-    monkeypatch.setattr(main, "compute", AsyncMock(side_effect=RuntimeError()))
+    monkeypatch.setattr(predict, "compute", AsyncMock(side_effect=RuntimeError()))
     labels = dict(method="POST", path="/predict", status="500")
     start = sample("http_requests_total", **labels)
     active = sample("http_in_flight_requests")
@@ -128,9 +129,9 @@ async def test_redis_failure(web, monkeypatch):
 
 
 async def test_worker_metrics(monkeypatch):
+    from datetime import datetime, timezone
     from types import SimpleNamespace
     from uuid import uuid4
-    from datetime import datetime, timezone
 
     ev = worker.Event(
         event_id=uuid4(), created_at=datetime.now(timezone.utc), task_id=1, item_id=1

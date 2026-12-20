@@ -1,0 +1,3 @@
+{"time": "2026-12-20T23:43:16.551083+00:00", "trace_id": "demo-100002", "component": "api", "action": "enqueued", "task_id": 28, "event_id": "8c9cb943-e798-4188-8d4e-8ef2f1dfc6dc"}
+{"time": "2026-12-20T23:43:16.763160+00:00", "trace_id": "demo-100002", "component": "relay", "action": "published", "event_id": "8c9cb943-e798-4188-8d4e-8ef2f1dfc6dc", "task_id": 28, "partition": 2, "offset": 0}
+{"time": "2026-12-20T23:43:17.010312+00:00", "trace_id": "demo-100002", "component": "worker", "action": "completed", "partition": 2, "offset": 0}

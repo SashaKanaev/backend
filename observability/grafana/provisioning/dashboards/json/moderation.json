@@ -190,7 +190,7 @@
           "refId": "B"
         },
         {
-          "expr": "vector(8)",
+          "expr": "model_concurrency_limit{job=\"api\"}",
           "legendFormat": "Лимит",
           "refId": "C"
         }

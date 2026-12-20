@@ -2,7 +2,11 @@ import asyncio
 import logging
 import os
 import signal
+
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+
+from database import pool_lifetime
+from tracing import setup
 
 TOPIC = "moderation.requests"
 BROKERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
@@ -10,7 +14,12 @@ log = logging.getLogger(__name__)
 
 
 async def until_stopped(loop, worker=False):
-    logging.basicConfig(level=logging.INFO)
+    async with pool_lifetime():
+        await _serve(loop, worker)
+
+
+async def _serve(loop, worker):
+    setup()
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())

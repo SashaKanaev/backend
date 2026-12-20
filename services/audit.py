@@ -1,7 +1,9 @@
-import logging
 import json
-from pathlib import Path
+import logging
 from datetime import datetime, timezone
+from pathlib import Path
+
+from tracing import trace
 
 
 def append(path, **fields):
@@ -10,11 +12,17 @@ def append(path, **fields):
         p.parent.mkdir(exist_ok=True)
         with p.open("a", encoding="utf8") as f:
             f.write(
-                json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), **fields))
+                json.dumps(
+                    dict(
+                        trace_id=trace.get(),
+                        time=datetime.now(timezone.utc).isoformat(),
+                        **fields,
+                    )
+                )
                 + "\n"
             )
-    except OSError:
-        logging.exception("Cannot append log")
+    except (OSError, ValueError, TypeError):
+        logging.getLogger(__name__).exception("Cannot append log")
 
 
 def audit(item_id, result, route):

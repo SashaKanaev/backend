@@ -1,7 +1,7 @@
 from clients.cache import cache
 from database import get_connection
-from repository import ItemRepository
 from repositories import tasks
+from repositories.items import ItemRepository
 
 
 async def simple(item_id, compute):
@@ -18,7 +18,7 @@ async def simple(item_id, compute):
     # A close may have committed while inference was running.
     async with get_connection() as db:
         active = await db.fetchval(
-            "SELECT 1 FROM items WHERE id=$1 AND NOT is_closed", item_id
+            "SELECT 1 FROM advertisements WHERE id=$1 AND NOT is_closed", item_id
         )
     if not active:
         await cache.delete(key)
@@ -43,7 +43,7 @@ async def result(task_id):
 async def close(item_id):
     async with get_connection() as db, db.transaction():
         if not await db.fetchval(
-            "UPDATE items SET is_closed=true WHERE id=$1 RETURNING id", item_id
+            "UPDATE advertisements SET is_closed=true WHERE id=$1 RETURNING id", item_id
         ):
             return False
         rows = await db.fetch(
