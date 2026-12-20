@@ -1,6 +1,7 @@
 import json
 import os
 import logging
+import telemetry as m
 from redis.asyncio import Redis
 from redis.backoff import NoBackoff
 from redis.asyncio.retry import Retry
@@ -25,8 +26,11 @@ class Cache:
     async def get(self, key):
         try:
             raw = await self.client.get(key)
-            return json.loads(raw) if raw is not None else None
+            result = json.loads(raw) if raw is not None else None
+            m.cache.labels("hit" if result is not None else "miss").inc()
+            return result
         except (RedisError, OSError, ValueError):
+            m.cache.labels("error").inc()
             log.warning("Cache read failed")
             return None
 
@@ -34,12 +38,14 @@ class Cache:
         try:
             await self.client.set(key, json.dumps(value), ex=TTL)
         except (RedisError, OSError):
+            m.cache.labels("error").inc()
             log.warning("Cache write failed")
 
     async def delete(self, *keys):
         try:
             await self.client.delete(*keys)
         except (RedisError, OSError):
+            m.cache.labels("error").inc()
             log.warning("Cache delete failed")
 
 

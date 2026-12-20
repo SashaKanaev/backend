@@ -11,7 +11,10 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 from clients.kafka import TOPIC, until_stopped
 from database import get_connection
 from repositories.tasks import finish
-from services.model import evaluate
+from services.model import evaluate, ModelError
+from prometheus_client import start_http_server
+import telemetry as m
+import os
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +60,7 @@ async def process(event):
             raise PermanentModerationError("Missing item or pending task")
         value = await infer(data)
         return "completed" if await finish(event, value) else "duplicate"
-    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, ModelError, OSError) as exc:
         raise TemporaryModerationError(str(exc) or "DB or model timeout") from exc
 
 
@@ -72,6 +75,7 @@ async def handle_with_retry(msg, producer):
             return await process(event)
         except (TemporaryModerationError, PermanentModerationError) as exc:
             if isinstance(exc, TemporaryModerationError) and attempt < 2:
+                m.retries.inc()
                 await asyncio.sleep(backoff_delay(attempt))
                 continue
             raw = (msg.value or b"").decode(errors="replace")
@@ -92,6 +96,7 @@ async def handle_with_retry(msg, producer):
             await producer.send_and_wait(
                 TOPIC + ".dlq", json.dumps(body).encode(), key=msg.key
             )
+            m.dlq.inc()
             if event:
                 await finish(event, error=str(exc))
             return "failed"
@@ -102,11 +107,23 @@ async def consume(stop, producer, consumer):
         batches = await consumer.getmany(timeout_ms=500, max_records=1)
         for records in batches.values():
             for msg in records:
-                await handle_with_retry(msg, producer)
+                status = await handle_with_retry(msg, producer)
+                m.messages.labels(status).inc()
+                if status != "duplicate":
+                    try:
+                        age = (
+                            datetime.now(timezone.utc)
+                            - Event.model_validate_json(msg.value).created_at
+                        ).total_seconds()
+                    except (ValidationError, TypeError):
+                        pass
+                    else:
+                        m.e2e.observe(max(0, age))
                 await consumer.commit(
                     {TopicPartition(msg.topic, msg.partition): msg.offset + 1}
                 )
 
 
 if __name__ == "__main__":
+    start_http_server(int(os.getenv("WORKER_PORT", 8001)))
     asyncio.run(until_stopped(consume, worker=True))

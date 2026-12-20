@@ -1,0 +1,14 @@
+groups:
+  - name: moderation
+    rules:
+      - alert: SimplePredictErrorBudgetBurn
+        expr: |
+          (sum(rate(http_requests_total{job="api",path="/simple_predict",status=~"5.."}[1h]))
+           / sum(rate(http_requests_total{job="api",path="/simple_predict"}[1h])) > 14.4 * 0.005)
+          and
+          (sum(rate(http_requests_total{job="api",path="/simple_predict",status=~"5.."}[5m]))
+           / sum(rate(http_requests_total{job="api",path="/simple_predict"}[5m])) > 14.4 * 0.005)
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: "Over 7.2% errors on /simple_predict (5m and 1h)"

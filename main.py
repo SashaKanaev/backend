@@ -30,7 +30,47 @@ async def compute(item_id, verified, images):
     return await evaluate(verified, images)
 
 
-app = FastAPI(title="Модерация объявлений")
+from contextlib import asynccontextmanager
+import asyncpg
+from database import pool_lifetime
+from clients.cache import cache
+from services.model import ModelError, Busy
+from telemetry import Metrics
+from routes.health import router as health
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with pool_lifetime():
+        yield
+        await cache.client.aclose()
+
+
+async def unavailable(request, exc):
+    model = isinstance(exc, ModelError)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Model unavailable, try /async_predict"
+            if model
+            else "Database unavailable"
+        },
+        headers={"Retry-After": "1"} if isinstance(exc, Busy) else {},
+    )
+
+
+app = FastAPI(lifespan=lifespan, title="Модерация объявлений")
+app.add_middleware(Metrics)
+app.include_router(health)
+for exc in (
+    ModelError,
+    TimeoutError,
+    ConnectionError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.CannotConnectNowError,
+    asyncpg.TooManyConnectionsError,
+):
+    app.add_exception_handler(exc, unavailable)
 app.include_router(router)
 service = ModerationService(PredictionRepository())
 logger = logging.getLogger(__name__)

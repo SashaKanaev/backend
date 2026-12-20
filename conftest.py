@@ -15,9 +15,9 @@ def isolate_logs(tmp_path, monkeypatch):
 def fast_model(monkeypatch):
     from services import model
 
-    monkeypatch.setattr(
-        model, "random", type("Random", (), {"uniform": lambda *args: 0})
-    )
+    monkeypatch.setattr(model.cfg,'DELAY_MIN',0)
+    monkeypatch.setattr(model.cfg,'DELAY_MAX',0)
+    monkeypatch.setattr(model.cfg,'FAILURE_RATE',0)
 
 
 @pytest.fixture(autouse=True)
