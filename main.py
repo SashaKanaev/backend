@@ -1,7 +1,9 @@
 import logging
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from services.audit import audit
+from routes.tasks import router
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
@@ -24,6 +26,7 @@ class AdRequest(BaseModel):
 
 
 app = FastAPI(title="Модерация объявлений")
+app.include_router(router)
 service = ModerationService(PredictionRepository())
 logger = logging.getLogger(__name__)
 
@@ -60,8 +63,10 @@ async def root():
     summary="Есть ли в объявлении нарушение",
     responses={400: {"description": "Некорректные данные"}, 500: {"description": "Внутренняя ошибка"}},
 )
-def predict(ad: AdRequest) -> bool:
-    return service.predict(ad.item_id, ad.is_verified_seller, ad.images_qty)
+def predict(ad: AdRequest, background:BackgroundTasks) -> bool:
+    value=service.predict(ad.item_id, ad.is_verified_seller, ad.images_qty)
+    background.add_task(audit,ad.item_id,value,'/predict')
+    return value
 
 
 @app.post(
@@ -75,13 +80,16 @@ def predict(ad: AdRequest) -> bool:
     },
 )
 async def simple_predict(
+    background:BackgroundTasks,
     item_id: Annotated[int, Query(gt=0, le=2**63 - 1), BeforeValidator(validate_item_id)],
 ) -> bool:
     async with get_connection() as connection:
         data = await ItemRepository(connection).get_prediction_data(item_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Item not found")
-    return service.predict(item_id, data["is_verified"], data["images_qty"])
+    value=service.predict(item_id, data["is_verified"], data["images_qty"])
+    background.add_task(audit,item_id,value,'/simple_predict')
+    return value
 
 
 # Валидация в этом API возвращает 400, поэтому убираем стандартный 422 из документации.

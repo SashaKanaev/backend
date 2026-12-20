@@ -43,3 +43,28 @@ curl -X POST 'http://127.0.0.1:8000/simple_predict?item_id=10'
 Репозитории в `repository.py` создают пользователей и объявления. Правило модерации общее для обеих ручек и находится в `service.py`. Последний результат по каждому ID хранится в памяти процесса.
 
 После запуска PostgreSQL и миграции выполните `python -m pytest -q test_main.py test_simple_predict.py`. Интеграционные тесты создают данные через фикстуры и откатывают транзакцию после каждого прогона.
+
+## Асинхронная модерация
+
+Из корня проекта после установки пакетов и миграций
+
+```bash
+sh docker/redpanda/create_topics.sh
+mkdir -p logs
+fastapi dev --host 0.0.0.0
+```
+
+В двух других терминалах с активным окружением запустите отдельно `python -m jobs.outbox_relay` и `python -m jobs.moderation_worker`. Брокер по умолчанию localhost:9092, переопределяется через KAFKA_BOOTSTRAP_SERVERS. Консоль на http://localhost:8080.
+
+```bash
+curl -X POST http://localhost:8000/async_predict -H 'Content-Type: application/json' -d '{"item_id":1}'
+curl http://localhost:8000/moderation_result/1
+```
+
+Во втором запросе подставьте task_id из первого. Для неизвестного ID будет 404. Статус сначала pending, потом completed или failed. Если брокер лёг, событие ждёт в outbox. Relay может отправить его ещё раз, поэтому воркер проверяет event_id. После трёх временных ошибок или одной постоянной сообщение уходит в moderation.requests.dlq. До подтверждения отправки и записи в БД offset не сдвигается.
+
+Аудит синхронных ответов попадает в logs/predictions.jsonl через BackgroundTasks. Если сразу после ответа перезапустить API, запись может потеряться. Поэтому задачу модерации и событие сохраняем в одной транзакции до ответа.
+
+На Linux для cron замените /opt/backend в jobs/crontab.example на путь к проекту и добавьте строки через crontab -e. Разовый запуск — `python -m jobs.moderation_monitor`. Загляните в logs/moderation_monitor.log, если очередь зависла.
+
+Тесты из корня проекта — `pytest -m "not integration"` и `pytest -m integration`. Для второй команды нужна отдельная тестовая БД с миграциями. Kafka в тестах заменена моками.

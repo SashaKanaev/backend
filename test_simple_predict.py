@@ -54,17 +54,25 @@ async def db_connection(monkeypatch):
 async def stored_item(db_connection, request):
     verified, images, expected = request.param
     seller_id = await UserRepository(db_connection).create(
-        first_name="Иван", last_name="Иванов", is_verified=verified, violations_qty=2,
+        first_name="Иван",
+        last_name="Иванов",
+        is_verified=verified,
+        violations_qty=2,
     )
     item_id = await ItemRepository(db_connection).create(
-        seller_id=seller_id, name="Велосипед", description="Продам велосипед",
-        category=2, images_qty=images,
+        seller_id=seller_id,
+        name="Велосипед",
+        description="Продам велосипед",
+        category=2,
+        images_qty=images,
     )
     return seller_id, item_id, verified, images, expected
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("value", [None, "", "abc", "true", "1.0", "1.5", "0", "-1", str(2**63)])
+@pytest.mark.parametrize(
+    "value", [None, "", "abc", "true", "1.0", "1.5", "0", "-1", str(2**63)]
+)
 async def test_invalid_item_id(client, mock_connection, value):
     params = {} if value is None else {"item_id": value}
     response = await client.post("/simple_predict", params=params)
@@ -93,6 +101,7 @@ async def test_boolean_prediction(client, mock_connection, verified, expected):
 
 
 @pytest.mark.anyio
+@pytest.mark.integration
 async def test_postgres_repositories_and_prediction(client, db_connection, stored_item):
     seller_id, item_id, verified, images, expected = stored_item
     seller = await db_connection.fetchrow(
@@ -104,7 +113,13 @@ async def test_postgres_repositories_and_prediction(client, db_connection, store
         "SELECT seller_id, name, description, category, images_qty FROM items WHERE id = $1",
         item_id,
     )
-    assert tuple(item.values()) == (seller_id, "Велосипед", "Продам велосипед", 2, images)
+    assert tuple(item.values()) == (
+        seller_id,
+        "Велосипед",
+        "Продам велосипед",
+        2,
+        images,
+    )
 
     response = await client.post("/simple_predict", params={"item_id": item_id})
     assert response.status_code == 200
@@ -112,3 +127,18 @@ async def test_postgres_repositories_and_prediction(client, db_connection, store
 
     missing = await client.post("/simple_predict", params={"item_id": 2**63 - 1})
     assert missing.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_audit(client, mock_connection):
+    import json
+    from pathlib import Path
+
+    mock_connection.fetchrow.return_value = {"is_verified": False, "images_qty": 0}
+    assert (await client.post("/simple_predict?item_id=9")).json() is True
+    entry = json.loads(Path("logs/predictions.jsonl").read_text())
+    assert (
+        entry["route"] == "/simple_predict"
+        and entry["item_id"] == 9
+        and entry["result"]
+    )
